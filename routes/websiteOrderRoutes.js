@@ -156,6 +156,35 @@ const signProofs = async (o) => {
   return data.filter((d) => d.signedUrl).map((d) => d.signedUrl);
 };
 
+// The battery department's notes (track_battery_department, battery/055):
+// what they wrote when they started making a battery and when they handed it
+// over. "stock_ok" steps are internal and left out.
+const BATTERY_STEPS = {
+  making: "Battery being made",
+  delivered: "Battery made and handed over"
+};
+
+const batteryNotesOf = async (o) => {
+  const { data, error } = await getSupabase()
+    .from("track_battery_department")
+    .select("id, status, action, date, item:order_items(product:products(name))")
+    .eq("order_id", o.id)
+    .in("status", Object.keys(BATTERY_STEPS))
+    .order("date", { ascending: true });
+  if (error) {
+    console.error("Loading battery notes failed:", error.message);
+    return [];
+  }
+  return data.map((row) => ({
+    id: row.id,
+    status: row.status,
+    label: BATTERY_STEPS[row.status],
+    product: row.item?.product?.name || "Battery",
+    note: asString(row.action),
+    at: row.date
+  }));
+};
+
 /**
  * Full tracking view of one order. `personal` (the customer's own WO- order)
  * adds delivery details, the courier note and parcel photos.
@@ -170,6 +199,7 @@ const toTracking = async (o, { personal }) => {
     dispatched,
     steps: dispatched ? stepsOf(o, { personal }) : [],
     proofPhotos: personal && dispatched ? await signProofs(o) : [],
+    batteryNotes: ["cancelled", "refunded"].includes(summary.status.key) ? [] : await batteryNotesOf(o),
     delivery: personal ? o.website_delivery || {} : {},
     // Products the customer can now review (website orders they received).
     canReview: personal && summary.status.key === "delivered"

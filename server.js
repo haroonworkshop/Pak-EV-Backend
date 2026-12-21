@@ -9,6 +9,7 @@ import authRoutes from "./routes/authroutes.js";
 import cartRoutes from "./routes/cartRoutes.js";
 import websiteOrderRoutes from "./routes/websiteOrderRoutes.js";
 import productReviewRoutes from "./routes/productReviewRoutes.js";
+import warehouseUploadRoutes from "./routes/warehouseUploadRoutes.js";
 import { sanitizeRequest } from "./middleware/sanitize.js";
 import { rateLimit } from "./middleware/rateLimit.js";
 import { getJwtSecret } from "./utils/generateToken.js";
@@ -104,6 +105,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/cart", cartRoutes);
 app.use("/api/website-orders", websiteOrderRoutes);
 app.use("/api/product-reviews", productReviewRoutes);
+app.use("/api/warehouse-uploads", warehouseUploadRoutes);
 
 // 404 for unknown API routes
 app.use('/api', (req, res) => res.status(404).json({ message: "Not found" }));
