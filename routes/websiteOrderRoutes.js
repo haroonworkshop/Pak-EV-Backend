@@ -26,7 +26,7 @@ const ORDER_COLUMNS = `id, tracking_id, order_type, created_at, total_amount, is
   sent_to_assembly, assembly_received_at, assembly_dispatched_at, counting_completed_by_assembly,
   logistics_received_at, delivered_at, delivery_instructions, delivery_confirmed_at,
   delivery_proof_url, delivery_extra_proof_urls, website_delivery,
-  items:order_items(product_id, quantity, unit_price, customer_note, product:products(name, image_path))`;
+  items:order_items(product_id, quantity, refund_quantity, unit_price, customer_note, product:products(name, image_path))`;
 
 const MAX_ORDER_NOTE = 500;
 const PROOF_BUCKET = "order-proofs"; // private; written by the logistics app
@@ -120,7 +120,13 @@ const stepsOf = (o, { personal = false } = {}) => {
 
 // Notes are only shown to the customer who wrote them (their own WO- order);
 // on CO- orders they are customer care's own notes.
-const itemsOf = (o, { personal = false } = {}) => (o.items || []).map((item) => ({
+// quantity is what the customer still has (warehouse/094): a line that came
+// back whole is left out, unless the whole order did - then show what it was.
+const keptItems = (o) => (o.items || [])
+  .map((item) => (o.is_refunded ? { ...item, quantity: item.quantity || item.refund_quantity } : item))
+  .filter((item) => item.quantity > 0);
+
+const itemsOf = (o, { personal = false } = {}) => keptItems(o).map((item) => ({
   productId: item.product_id,
   name: item.product?.name || "Product",
   imagePath: item.product?.image_path || null,

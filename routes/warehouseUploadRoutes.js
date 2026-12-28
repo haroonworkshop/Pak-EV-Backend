@@ -4,7 +4,7 @@ import { getSupabase, publicStorageUrl } from "../config/supabase.js";
 import { rateLimit } from "../middleware/rateLimit.js";
 import { asString } from "../utils/validate.js";
 
-// Phone uploads for the warehouse app (warehouse/088, 091; client/092). The
+// Phone uploads for the warehouse app (warehouse/088, 091, 094; client/092). The
 // warehouse screen shows a QR code holding a single-use token; the phone opens
 // /warehouse_Uploads on the website, which talks to these routes. Holding a
 // fresh token IS the permission (it is 64 random hex characters and lasts 30
@@ -46,17 +46,16 @@ const rpc = async (name, args) => {
 };
 
 /**
- * What a token is for. `kind` ("video" / "photo") comes from the QR text when
- * the page knew it; otherwise both are tried.
+ * What a token is for. `kind` ("video" / "photo" / "refund") comes from the QR
+ * text when the page knew it; otherwise each is tried.
  */
+const LOOKUPS = { video: "video_upload_lookup", photo: "photo_upload_lookup", refund: "refund_proof_lookup" };
+const KINDS = Object.keys(LOOKUPS);
+
 const lookup = async (token, kind) => {
-  if (kind !== "photo") {
-    const video = await rpc("video_upload_lookup", { p_code: token });
-    if (video) return { kind: "video", ...video };
-  }
-  if (kind !== "video") {
-    const photo = await rpc("photo_upload_lookup", { p_code: token });
-    if (photo) return { kind: "photo", ...photo };
+  for (const k of kind ? [kind] : KINDS) {
+    const found = await rpc(LOOKUPS[k], { p_code: token });
+    if (found) return { kind: k, ...found };
   }
   return null;
 };
@@ -110,6 +109,11 @@ const describe = async (info) => {
       video: await videoPreview(info)
     };
   }
+  // The refund screenshot is private and the phone has just sent it, so the
+  // page is only told that it arrived.
+  if (info.kind === "refund") {
+    return { kind: "refund", trackingId: info.tracking_id, status: info.status, expiresAt: info.expires_at };
+  }
   return {
     kind: "photo",
     productName: info.product_name || null,
@@ -128,7 +132,7 @@ router.use("/:token", limiter, async (req, res, next) => {
     const token = asString(req.params.token).toLowerCase();
     if (!TOKEN.test(token)) return res.status(404).json({ message: "This code is not valid. Scan the QR code on the warehouse screen again." });
 
-    const kind = ["video", "photo"].includes(req.query.kind) ? req.query.kind : null;
+    const kind = KINDS.includes(req.query.kind) ? req.query.kind : null;
     const info = await lookup(token, kind);
     if (!info) return res.status(404).json({ message: "This code is not valid any more. Ask for a new QR code on the warehouse screen." });
 
@@ -151,13 +155,15 @@ const handle = (message, fn) => async (req, res) => {
 
 const refreshed = async (req) => describe(await lookup(req.uploadToken, req.upload.kind));
 
+const PURPOSE = { video: "a counting video", photo: "product photos", refund: "a refund screenshot" };
+
 const needKind = (req, res, kind) => {
   if (req.upload.kind === kind) return true;
-  res.status(400).json({ message: kind === "video" ? "This code is for photos, not a video." : "This code is for a video, not photos." });
+  res.status(400).json({ message: `This code is for ${PURPOSE[req.upload.kind]}, not ${PURPOSE[kind]}.` });
   return false;
 };
 
-// GET /api/warehouse-uploads/:token[?kind=video|photo]
+// GET /api/warehouse-uploads/:token[?kind=video|photo|refund]
 router.get("/:token", handle("Failed to read this code", async (req, res) => {
   res.json(await describe(req.upload));
 }));
@@ -173,7 +179,7 @@ router.post("/:token/upload-url", handle("Failed to start the upload", async (re
     return res.status(400).json({
       message: info.kind === "video"
         ? "Record or choose an MP4 or MOV video."
-        : "Only JPEG, PNG or WebP photos can be uploaded."
+        : "Only JPEG, PNG or WebP pictures can be uploaded."
     });
   }
 
@@ -182,8 +188,13 @@ router.post("/:token/upload-url", handle("Failed to start the upload", async (re
     return res.status(400).json({
       message: info.kind === "video"
         ? "The warehouse screen has closed this code, so the video can no longer be changed here."
-        : "The product form has been closed, so it takes no more photos."
+        : info.kind === "refund"
+          ? "The warehouse screen has closed this code."
+          : "The product form has been closed, so it takes no more photos."
     });
+  }
+  if (info.kind === "refund" && info.status === "uploaded") {
+    return res.status(400).json({ message: "The warehouse screen already has this screenshot." });
   }
   if (info.status === "done") return res.status(400).json({ message: "This order has moved on, so its video can no longer be changed." });
   if (info.kind === "photo" && !req.body?.replacing && info.remaining < 1) {
@@ -220,6 +231,16 @@ router.post("/:token/video", handle("Failed to save the video", async (req, res)
 
   const result = await rpc("video_upload_complete", { p_code: req.uploadToken, p_path: path });
   await removeFiles(req.upload.bucket, [result?.replaced_path]);
+  res.json(await refreshed(req));
+}));
+
+// POST /api/warehouse-uploads/:token/refund-proof  { path }  -> the refund's screenshot
+router.post("/:token/refund-proof", handle("Failed to save the screenshot", async (req, res) => {
+  if (!needKind(req, res, "refund")) return;
+  const path = await uploadedPath(req, res, req.body?.path);
+  if (!path) return;
+
+  await rpc("refund_proof_complete", { p_code: req.uploadToken, p_path: path });
   res.json(await refreshed(req));
 }));
 
