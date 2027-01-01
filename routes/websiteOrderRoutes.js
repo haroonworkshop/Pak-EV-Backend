@@ -10,8 +10,9 @@ import { asString } from "../utils/validate.js";
 // logistics apps fill in the pipeline columns this file turns into tracking.
 //
 // Tracking: a customer can track their OWN website (WO-) orders, and anyone
-// can track a customer care (CO-) order by its number. Dealer orders (DS-,
-// DR-) are never shown. CO- tracking leaves out everything personal (name,
+// can track a customer care order by its number (CS-; CO- on orders placed
+// before Admin/119, which keep their numbers). Dealer orders (DS-,
+// DR-) are never shown. CS- / CO- tracking leaves out everything personal (name,
 // phone, address, courier note, parcel photos): those numbers are sequential,
 // so anyone can guess one.
 
@@ -33,9 +34,9 @@ const PROOF_BUCKET = "order-proofs"; // private; written by the logistics app
 const PROOF_LINK_SECONDS = 60 * 60;
 
 const WEBSITE_TRACKING_ID = /^WO-\d{6,}$/;
-const CUSTOMER_TRACKING_ID = /^CO-\d{6,}$/;
+const CUSTOMER_TRACKING_ID = /^(CS|CO)-\d{6,}$/;
 
-// Slows down anyone walking through CO- numbers.
+// Slows down anyone walking through CS- / CO- numbers.
 const trackLimiter = rateLimit({
   name: "order-track",
   windowMs: 15 * 60 * 1000,
@@ -50,7 +51,7 @@ const placeOrderLimiter = rateLimit({
   message: "Too many orders placed. Please try again in a few minutes."
 });
 
-/** Customer care takes CO- orders over the phone, so they are confirmed from the start. */
+/** Customer care takes CS- / CO- orders over the phone, so they are confirmed from the start. */
 const isVerified = (o) => o.order_type === "customer" || Boolean(o.is_order_approved);
 
 /** Received = logistics confirmed it arrived, or customer care closed it. */
@@ -119,7 +120,7 @@ const stepsOf = (o, { personal = false } = {}) => {
 };
 
 // Notes are only shown to the customer who wrote them (their own WO- order);
-// on CO- orders they are customer care's own notes.
+// on CS- / CO- orders they are customer care's own notes.
 // quantity is what the customer still has (warehouse/094): a line that came
 // back whole is left out, unless the whole order did - then show what it was.
 const keptItems = (o) => (o.items || [])
@@ -220,7 +221,7 @@ const myOrders = (req) => getSupabase()
 
 // GET /api/website-orders/track/:trackingId
 //   WO- : the signed-in customer's own order only
-//   CO- : any customer care order, without personal details
+//   CS-, CO- : any customer care order, without personal details
 //   anything else (dealer orders included): not found
 router.get("/track/:trackingId", trackLimiter, optionalUser, async (req, res) => {
   try {
